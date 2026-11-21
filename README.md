@@ -48,12 +48,12 @@ flowchart LR
 
 ## 4. Как запустить
 
-1. `git clone <repo-url> && cd hw-1`
+1. `git clone <repo-url> && cd DE-hw1`
 2. `cp .env.example .env`
 3. `docker compose up -d`
 4. `python3 -m venv .venv && source .venv/bin/activate`
 5. `pip install -r requirements.txt`
-6. Открыть `notebooks/etl.ipynb` в VS Code → Run All
+6. Открыть `notebooks/etl.ipynb` и запустить все ячейки (Run All)
 7. Проверка: последняя ячейка выводит `cnt = 826`
 
 ## 5. Результат
