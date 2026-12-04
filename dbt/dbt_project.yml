@@ -1,0 +1,12 @@
+name: 'rick_morty_dwh'
+version: '1.0.0'
+config-version: 2
+profile: 'rick_morty_dwh'
+
+model-paths: ["models"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  rick_morty_dwh:
+    +materialized: table
