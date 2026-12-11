@@ -5,3 +5,7 @@ sources:
     schema: stg
     tables:
       - name: characters_raw
+  - name: dds
+    schema: dds
+    tables:
+      - name: dim_characters

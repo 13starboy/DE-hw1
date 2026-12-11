@@ -200,3 +200,110 @@ Evidence: evidence/04_scd2_change.md
 - 04_scd2_change.md — SCD2 (Alive в Dead)
 - 05_dq_pass.md — DQ успех
 - 06_dq_fail.md — DQ провал
+
+
+
+--------------------------------------------------------
+
+# ДЗ3: Аналитическая витрина и дашборд
+
+Из подготовленного DDS (SCD2-измерение персонажей) построена аналитическая витрина `dm` и базовый дашборд в Apache Superset. Extract/Load и слои из ДЗ2 не переделывалис - витрина строится из актуальных версий `dds.dim_characters`
+
+## 1. Проектирование
+
+**Потребитель:** Наприер BI-аналитик каталога "Рик и Морти". Вопросы, на которые может отвечать результат:
+1. Сколько всего персонажей и как они распределены по жизненному статусу (Alive/Dead/unknown)?
+2. Какие происхождения (Earth/Other/unknown) представлены сильнее всего?
+3. Какая доля персонажей жива и как она меняется по разрезам?
+
+**Гранулярность и ключи:**
+- `dm.character_detail` — одна строка = текущая версия персонажа, ключ `character_id`
+- `dm.characters_stats` — одна строка = статус × происхождение, составной ключ `(status_bucket, origin_type)`
+
+**Измерения:** status_bucket, origin_type, species, gender. 
+
+**Показатели:** число персонажей, живых, погибших, доля живых
+
+**Фильтры включения/исключения:** только актуальные версии (`is_current = TRUE`) затем статус нормализуется в `status_bucket`, а происхождение — в `origin_type` (Earth/Other/unknown)
+
+**Физическая реализация и обновление:** 
+- `character_detail` — инкрементальная таблица (ключ `character_id`, индекс на `species`)
+- `characters_stats` — инкрементальная таблица (ключ `(status_bucket, origin_type)`). 
+Обновление инкрементальное: изменённая деталь обновляет только затронутые группы, повтор не искажает итог
+
+## 2. Схема пути данных
+
+```mermaid
+flowchart LR
+    A[Rick and Morty API] -->|Airflow| B[(stg.characters_raw)]
+    B -->|dbt SCD2| C[(dds.dim_characters)]
+    C -->|dbt| D[(dm.character_detail)]
+    D -->|dbt| E[(dm.characters_stats)]
+    E -->|Superset| F[Дашборд]
+```
+
+## 3. Запуск и построение витрины
+
+Данные берутся из API через пайплайн ДЗ2: Airflow DAG `rick_morty_pipeline` запрашивает API и заполняет `stg.characters_raw`, затем dbt строит `dds.dim_characters` (SCD2). Из `dds` строится витрина `dm`. Воспроизведение с нуля:
+
+```bash
+cp .env.example .env
+docker compose up -d
+docker compose exec airflow-scheduler airflow dags trigger \
+  -e 2026-12-04T00:00:00+00:00 rick_morty_pipeline
+docker compose run --rm tools dbt build --full-refresh
+docker compose exec superset python /app/course_scripts/setup_bi.py
+```
+
+При первом запуске `docker compose up -d` автоматически собирает все образы (airflow, Superset) и запускает инициализацию Superset (БД метаданных и администратор) до старта веб-сервера — отдельные команды сборки/инициализации не нужны. Дождитесь готовности сервисов (первая сборка занимает время), затем запустите DAG: он скачает данные из API в `stg.characters_raw` и построит `dds.dim_characters`. После завершения DAG `dbt build` соберёт витрину и прогонит тесты, а `setup_bi.py` создаст дашборд
+
+Если надо накчат с чистых данных, то надо сначала сбросить тома:
+
+```bash
+docker compose down -v
+```
+
+`dbt build` создаёт `dm.character_detail` (826 строк) и `dm.characters_stats` (9 строк) и прогоняет все тесты. Данные приходят из API: 826 персонажей. Результат:
+
+```sql
+SELECT SUM(total_characters) AS total, SUM(alive_characters) AS alive, SUM(dead_characters) AS dead
+FROM dm.characters_stats;
+-- 826 | 439 | 287
+```
+
+## 4. Обновление
+
+Повтор `dbt run` на том же входе идемпотентен. При изменении статуса персонажа в DDS `character_detail` обновляет одну строку, `characters_stats` — только затронутые группы (подробнее в evidence/09_incremental.md)
+
+## 5. Проверки
+
+- `docker compose run --rm tools dbt test` — 13 data_tests (unique/not_null/accepted_values) + 4 кастомных
+- `python scripts/run_checks.py` — ключ/обязательные поля и содержательная сверка витрины с DDS
+- `python scripts/reconcile_bi_sql.py` — сверка показателя дашборда с SQL при одинаковых фильтрах
+
+```
+[CHECK 1 structure detail] rows=826 missing_required=0 dup_keys=0 -> PASS
+[CHECK 2 structure stats] rows=9 dup_keys=0 -> PASS
+[CHECK 3 content alive] mart_alive=439 dds_alive=439 -> PASS
+[CHECK 4 content total] mart_total=826 dds_total=826 -> PASS
+[reconcile total] BI=826 SQL=826 -> PASS
+[reconcile Dead] BI=287 SQL=287 -> PASS
+[reconcile Alive] BI=439 SQL=439 -> PASS
+```
+
+## 6. Дашборд (Apache Superset)
+
+Superset: **http://localhost:13000**, пользователь **admin**, пароль **admin** (задаются через `SUPERSET_ADMIN_USERNAME`/`SUPERSET_ADMIN_PASSWORD` в `.env`). Дашборд: **http://localhost:13000/superset/dashboard/characters-dashboard/**
+
+Подключение "Витрина Рик и Морти" указывает на `dm.characters_stats` (пользователь `bi_reader`). Дашборд содержит 5 графиков: три KPI (всего персонажей, живые, доля живых) и два разреза (по статусу и по происхождению). Два native-фильтра — **Статус** и **Происхождение** — применяются ко всем графикам
+
+**Пример:** Фильтр "Статус = Dead" меняет KPI: 826 → 287. Скриншоты: evidence/superset_base.png, evidence/superset_filtered_dead.png
+
+## 7. Evidence
+
+- 07_mart_build.md — построение витрины и строки
+- 08_checks.md — автоматические проверки
+- 09_incremental.md — инкремент и идемпотентность
+- 10_optimization.md — оптимизация (индекс, план/чтение до и после)
+- 11_bi_reconcile.md — сверка BI с SQL
+- superset_base.png / superset_filtered_dead.png — скриншоты дашборда

@@ -17,3 +17,16 @@ CREATE INDEX idx_characters_raw_latest
     ON stg.characters_raw (id, loaded_at DESC);
 
 CREATE SCHEMA IF NOT EXISTS dds;
+
+CREATE SCHEMA IF NOT EXISTS dm;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bi_reader') THEN
+        CREATE ROLE bi_reader LOGIN PASSWORD 'bi_password';
+    END IF;
+END
+$$;
+
+GRANT CONNECT ON DATABASE raw_data TO bi_reader;
+GRANT USAGE ON SCHEMA dm TO bi_reader;

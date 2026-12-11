@@ -1,0 +1,27 @@
+version: 2
+
+models:
+  - name: character_detail
+    description: Текущая версия персонажа, гранулярность — персонаж
+    columns:
+      - name: character_id
+        data_tests: [unique, not_null]
+      - name: status_bucket
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: [Alive, Dead, unknown]
+      - name: origin_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: [Earth, Other, unknown]
+  - name: characters_stats
+    description: Статус × происхождение, число персонажей
+    columns:
+      - name: status_bucket
+        data_tests: [not_null]
+      - name: origin_type
+        data_tests: [not_null]
+      - name: total_characters
+        data_tests: [not_null]

@@ -4,9 +4,11 @@ config-version: 2
 profile: 'rick_morty_dwh'
 
 model-paths: ["models"]
+test-paths: ["tests"]
 target-path: "target"
 clean-targets: ["target", "dbt_packages"]
 
 models:
   rick_morty_dwh:
     +materialized: table
+    +post-hook: "grant usage on schema {{ this.schema }} to bi_reader; grant select on {{ this }} to bi_reader"
